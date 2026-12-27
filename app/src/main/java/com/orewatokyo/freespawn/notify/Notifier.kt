@@ -17,7 +17,7 @@ import com.orewatokyo.freespawn.data.*
 private val lock = Any()
 
 fun check(ctx: Context): List<Offer> = synchronized(lock) {
-    val offers = fetch()
+    val offers = fetch(ctx.prefs())
     if (offers.isNotEmpty()) {
         val p = ctx.prefs()
         val seen = p.ids("seen")

@@ -26,11 +26,16 @@ fun Context.prefs(): SharedPreferences = getSharedPreferences("app", Context.MOD
 fun SharedPreferences.on(k: String) = getBoolean(k, true)
 fun SharedPreferences.ids(k: String): Set<String> = getStringSet(k, emptySet())!!.toSet()
 
-fun fetch(): List<Offer> {
+fun fetch(p: SharedPreferences): List<Offer> {
     val c = URL("https://www.gamerpower.com/api/giveaways").openConnection() as HttpURLConnection
     c.connectTimeout = 15000
     c.readTimeout = 15000
     val text = try { c.inputStream.bufferedReader().readText() } finally { c.disconnect() }
+    p.edit().putString("raw", text).apply()
+    return parse(text)
+}
+
+fun parse(text: String): List<Offer> {
     if (!text.trimStart().startsWith("[")) return emptyList()
     val date = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
     val a = JSONArray(text)
