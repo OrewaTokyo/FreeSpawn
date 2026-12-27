@@ -1,0 +1,42 @@
+name: Build APK
+on: [push, workflow_dispatch]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unzip upload
+        run: |
+          shopt -s nullglob
+          files=(*.zip)
+          [ ${#files[@]} -eq 0 ] && exit 0
+          for f in "${files[@]}"; do unzip -o "$f"; rm "$f"; done
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git add -A
+          git commit -m "Unzip upload"
+          git push
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Signing key (optional)
+        env:
+          KEY_B64: ${{ secrets.KEY_B64 }}
+        run: |
+          if [ -n "$KEY_B64" ]; then
+            echo "$KEY_B64" | base64 -d > "$RUNNER_TEMP/k.jks"
+            echo "KEY_FILE=$RUNNER_TEMP/k.jks" >> "$GITHUB_ENV"
+          fi
+      - run: gradle assembleDebug
+        env:
+          KEY_PASS: ${{ secrets.KEY_PASS }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LootLantern
+          path: app/build/outputs/apk/debug/*.apk
