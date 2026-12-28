@@ -5,7 +5,7 @@ plugins {
 android {
     namespace = "com.orewatokyo.freespawn"
     compileSdk = 35
-    defaultConfig { applicationId = "com.orewatokyo.lootlantern"; minSdk = 26; targetSdk = 34; versionCode = 6; versionName = "6.0" }
+    defaultConfig { applicationId = "com.orewatokyo.lootlantern"; minSdk = 26; targetSdk = 34; versionCode = 8; versionName = "8.0" }
     val key = System.getenv("KEY_FILE")
     if (!key.isNullOrBlank()) signingConfigs.getByName("debug") {
         storeFile = file(key); storePassword = System.getenv("KEY_PASS")

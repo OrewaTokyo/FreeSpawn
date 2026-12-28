@@ -10,6 +10,8 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.text.Editable
+import android.text.TextWatcher
 import android.provider.Settings
 import android.view.View
 import android.widget.*
@@ -24,6 +26,13 @@ import java.util.concurrent.TimeUnit
 class MainActivity : Activity() {
     private var offers = listOf<Offer>()
     private var tab = 0
+    private var claimMode = false
+    private val skipped = mutableSetOf<String>()
+    private var query = ""
+    private var store = "All"
+    private var sort = 0
+    private val open = mutableSetOf<String>()
+    private var mine = setOf<String>()
     private var loading = false
     private var message = ""
     private val net = Executors.newSingleThreadExecutor()
@@ -42,20 +51,8 @@ class MainActivity : Activity() {
         content = column()
         scroll = ScrollView(this).apply { addView(content) }
         nav = LinearLayout(this)
-        var taps = 0
-        root.addView(label("FreeSpawn", 30f, GOLD, true).apply {
-            letterSpacing = 0.08f
-            setOnClickListener {
-                if (++taps < 7) return@setOnClickListener
-                taps = 0
-                val on = !prefs().getBoolean("dev", false)
-                prefs().edit().putBoolean("dev", on).apply()
-                toast(if (on) "Developer settings are now in Settings" else "Developer settings hidden")
-                if (on) tab = 2
-                show()
-                scroll.scrollTo(0, 0)
-            }
-        })
+        root.addView(label("FreeSpawn", 26f, GOLD, true))
+        prefs().edit().putStringSet("importedKeys", prefs().ids("imported").map { key(it.substringBefore('\t')) }.toSet()).apply()
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(nav)
         setContentView(root)
@@ -105,94 +102,176 @@ class MainActivity : Activity() {
 
     private fun show() {
         nav.removeAllViews()
-        listOf("Free now", "Claimed", "Settings").forEachIndexed { i, name ->
-            nav.addView(button(name, if (i == tab) CRIMSON else BG) { tab = i; show(); scroll.scrollTo(0, 0) },
+        listOf("Free now", "Claimed", "Settings").forEachIndexed { i, n ->
+            nav.addView(button(n, if (i == tab) CRIMSON else BG) { tab = i; claimMode = false; show(); scroll.scrollTo(0, 0) },
                 LinearLayout.LayoutParams(0, -2, 1f))
         }
+        mine = prefs().ids("importedKeys") + prefs().ids("owned").map { key(it) }
         content.removeAllViews()
-        when (tab) { 0 -> free(); 1 -> claimed(); else -> settings() }
+        when (tab) { 0 -> if (claimMode) claimMode() else free(); 1 -> claimed(); else -> settings() }
+    }
+
+    private fun header(res: Int) = content.addView(
+        ImageView(this).apply { setImageResource(res); scaleType = ImageView.ScaleType.CENTER_CROP },
+        LinearLayout.LayoutParams(-1, dp(110)))
+
+    private fun row(vararg views: View) = LinearLayout(this).apply {
+        views.forEach { addView(it, LinearLayout.LayoutParams(0, -2, 1f)) }
+    }
+
+    private fun items(): List<Offer> {
+        val list = offers.filter { it.wanted(prefs()) && (store == "All" || store in it.stores) && it.title.contains(query, true) }
+        return when (sort) {
+            1 -> list.sortedByDescending { it.worth.removePrefix("$").toDoubleOrNull() ?: 0.0 }
+            2 -> list.sortedByDescending { prefs().getString("score_" + key(it.title), "")!!.substringBefore('%').toIntOrNull() ?: -1 }
+            else -> list.sortedBy { it.end ?: Long.MAX_VALUE }
+        }
     }
 
     private fun free() {
-        add(art(R.drawable.art_hero), 4)
-        val items = offers.filter { it.wanted(prefs()) }.sortedBy { it.end ?: Long.MAX_VALUE }
-        add(label("${items.size} free right now. $message", 14f, MUTED))
-        add(button(if (loading) "Checking…" else "Refresh", CARD) { refresh() }, 4)
-        items.forEach { card(it, false) }
-        if (items.isEmpty() && !loading) add(label("Nothing here yet. Check your connection or turn on more stores.", 16f, MUTED))
+        header(R.drawable.art_hero)
+        val list = column()
+        add(EditText(this).apply {
+            hint = "Search games"; setText(query); setTextColor(IVORY); setHintTextColor(MUTED); setSingleLine()
+            addTextChangedListener(object : TextWatcher {
+                override fun afterTextChanged(s: Editable?) { query = s.toString(); fill(list) }
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            })
+        }, 4)
+        val chips = LinearLayout(this)
+        (listOf("All") + STORES).forEach { n ->
+            chips.addView(button(n, if (n == store) CRIMSON else CARD) { store = n; show() }.apply { setPadding(dp(12), 0, dp(12), 0) })
+        }
+        add(HorizontalScrollView(this).apply { addView(chips) }, 4)
+        add(row(button(listOf("Ending soon", "Best value", "Best rated")[sort], CARD) { sort = (sort + 1) % 3; show() },
+            button("Claim mode", CRIMSON) { claimMode = true; skipped.clear(); show() },
+            button(if (loading) "Checking…" else "Refresh", CARD) { refresh() }), 6)
+        add(label(message, 13f, MUTED), 4)
+        add(list, 0)
+        fill(list)
         credit()
     }
 
+    private fun fill(list: LinearLayout) {
+        list.removeAllViews()
+        val found = items()
+        found.forEach { list.addView(card(it, false), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }) }
+        if (found.isEmpty() && !loading) list.addView(label("No matching giveaways.", 16f, MUTED))
+    }
+
+    private fun claimMode() {
+        add(button("Exit claim mode", CARD) { claimMode = false; show() }, 4)
+        val next = items().firstOrNull { it.id !in skipped }
+        if (next == null) {
+            add(label("All done!", 22f, GOLD, true))
+            add(art(R.drawable.art_about))
+        } else {
+            add(card(next, false))
+            add(button("Skip", CARD) { skipped.add(next.id); show() })
+        }
+    }
+
     private fun claimed() {
+        header(R.drawable.art_claimed)
+        add(label("Art by WLOP", 11f, MUTED), 2)
         val done = prefs().ids("claimed")
+        val saved = done.sumOf { id ->
+            prefs().getString("worth_$id", "")!!.takeIf { it.startsWith("$") }?.drop(1)?.toDoubleOrNull() ?: 0.0
+        }
+        add(label("${done.size} claimed  •  $" + "%.2f".format(saved) + " saved", 20f, GOLD, true))
         val live = offers.filter { it.id in done }
-        add(label("Your collection (${done.size})", 20f, GOLD, true), 4)
-        live.forEach { card(it, true) }
+        live.forEach { add(card(it, true), 8) }
         (done - live.map { it.id }.toSet()).forEach { id ->
             prefs().getString("title_$id", null)?.let { add(label("✓ $it (ended)", 15f, MUTED), 6) }
         }
-        add(art(R.drawable.art_claimed))
-        add(label("Art by WLOP", 12f, MUTED), 2)
     }
 
-    private fun card(o: Offer, done: Boolean) {
-        val box = column().apply { background = frame(CARD); setPadding(dp(10), dp(10), dp(10), dp(10)) }
+    private fun remember(o: Offer) = prefs().edit().putString("title_${o.id}", o.title).putString("worth_${o.id}", o.worth).apply()
+
+    private fun card(o: Offer, done: Boolean): View {
+        val box = column().apply { background = frame(CARD); setPadding(dp(8), dp(8), dp(8), dp(8)) }
+        val top = LinearLayout(this)
         val picture = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
-        box.addView(picture, LinearLayout.LayoutParams(-1, dp(150)))
+        top.addView(picture, LinearLayout.LayoutParams(dp(96), dp(72)))
         load(o.image, picture)
-        box.addView(label(o.title, 18f, IVORY, true))
-        val worth = if (o.worth.startsWith("$")) "  •  was ${o.worth}" else ""
-        box.addView(label(o.stores.joinToString() + worth, 14f, GOLD))
+        val info = column().apply { setPadding(dp(10), 0, 0, 0) }
+        info.addView(label(o.title, 16f, IVORY, true))
+        info.addView(label(o.stores.joinToString() + if (o.worth.isNotEmpty() && o.worth != "N/A") "  •  was ${o.worth}" else "", 13f, GOLD))
         o.end?.let {
             val hours = maxOf(0L, (it - System.currentTimeMillis()) / 3_600_000)
-            box.addView(label(if (hours < 48) "Ends in $hours hours" else "Ends in ${hours / 24} days", 14f, if (hours < 24) URGENT else MUTED))
+            info.addView(label(if (hours < 48) "Ends in $hours hours" else "Ends in ${hours / 24} days", 13f, if (hours < 24) URGENT else MUTED))
         }
-        box.addView(label(if (o.verified) "✓ Confirmed free by Epic" else "Listed by GamerPower", 13f, if (o.verified) GOLD else MUTED))
-        if (o.keys) box.addView(label("Keys are limited and can run out", 13f, URGENT))
-        val row = LinearLayout(this)
-        row.addView(button("Claim", CRIMSON) {
-            prefs().edit().putString("pending", o.id).putString("title_${o.id}", o.title).apply()
-            open(o.url)
-        }, LinearLayout.LayoutParams(0, -2, 1f))
-        row.addView(button(if (done) "Undo" else "Got it ✓", CARD) {
-            val now = prefs().ids("claimed")
-            prefs().edit().putStringSet("claimed", if (done) now - o.id else now + o.id)
-                .putString("title_${o.id}", o.title).apply()
-            show()
-        }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(8) })
-        box.addView(row)
-        if (!done) box.addView(button("I own this (hide it)", BG) { put("owned", prefs().ids("owned") + o.title) })
-        if (o.how.isNotBlank()) box.addView(button("How to claim", BG) {
-            AlertDialog.Builder(this).setTitle(o.title).setMessage(o.how).setPositiveButton("OK", null).show()
-        })
-        add(box)
+        if (o.type == "Game") {
+            val rating = label(prefs().getString("score_" + key(o.title), "")!!, 13f, MUTED)
+            info.addView(rating)
+            if (!prefs().contains("score_" + key(o.title))) pictures.execute {
+                val text = runCatching { score(prefs(), o.title) }.getOrDefault("")
+                runOnUiThread { rating.text = text }
+            }
+        }
+        if (o.verified) info.addView(label("✓ Confirmed free by Epic", 12f, GOLD))
+        if (o.keys) info.addView(label("Limited keys", 12f, URGENT))
+        val k = key(o.title)
+        if (!done && mine.any { it.length > 5 && (k.startsWith(it) || it.startsWith(k)) }) info.addView(label("Maybe you own this?", 12f, URGENT))
+        top.addView(info, LinearLayout.LayoutParams(0, -2, 1f))
+        box.addView(top)
+        box.addView(row(
+            button("Claim", CRIMSON) {
+                remember(o)
+                prefs().edit().putString("pending", o.id).apply()
+                open(o.url)
+            },
+            button(if (done) "Undo" else "Got it ✓", CARD) {
+                remember(o)
+                val now = prefs().ids("claimed")
+                put("claimed", if (done) now - o.id else now + o.id)
+            },
+            button("More", CARD) {
+                val how = if (o.how.isBlank()) "" else "\n\nHow to claim:\n" + o.how
+                AlertDialog.Builder(this).setTitle(o.title).setMessage(o.about + how)
+                    .setPositiveButton("Close", null)
+                    .setNeutralButton("I own this") { _, _ -> put("owned", prefs().ids("owned") + o.title) }.show()
+            }))
+        return box
+    }
+
+    private fun group(title: String, body: () -> Unit) {
+        val shown = title in open
+        add(button(title + if (shown) "  ▲" else "  ▼", CARD) { if (shown) open.remove(title) else open.add(title); show() }, 8)
+        if (shown) body()
+    }
+
+    private fun toggle(pref: String, title: String, default: Boolean) {
+        val tint = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(GOLD, MUTED))
+        add(Switch(this).apply {
+            text = title; textSize = 16f; setTextColor(IVORY); minHeight = dp(48)
+            thumbTintList = tint; trackTintList = tint
+            isChecked = prefs().getBoolean(pref, default)
+            setOnCheckedChangeListener { _, v -> prefs().edit().putBoolean(pref, v).apply() }
+        }, 0)
     }
 
     private fun settings() {
-        if (prefs().getBoolean("dev", false)) developer()
-        add(label("Version 6.0", 13f, MUTED), 4)
-        add(art(R.drawable.art_banner), 4)
+        header(R.drawable.art_banner)
         if (!getSystemService(NotificationManager::class.java).areNotificationsEnabled()) {
-            add(label("Notifications are off, so you won't get alerts.", 15f, URGENT))
-            add(button("Turn on notifications", CRIMSON) {
+            add(button("Notifications are off. Turn on", CRIMSON) {
                 startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
-            }, 4)
+            })
         }
-        val tint = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(GOLD, MUTED))
-        (STORES + TYPES).forEachIndexed { i, name ->
-            if (i == 0) add(label("Notify me from", 20f, GOLD, true))
-            if (i == STORES.size) add(label("Giveaway types", 20f, GOLD, true))
-            add(Switch(this).apply {
-                text = name; textSize = 16f; setTextColor(IVORY); minHeight = dp(48)
-                thumbTintList = tint; trackTintList = tint
-                isChecked = prefs().on(name)
-                setOnCheckedChangeListener { _, v -> prefs().edit().putBoolean(name, v).apply() }
-            }, 0)
+        group("Stores") { STORES.forEach { toggle(it, it, true) } }
+        group("Giveaway types") { TYPES.forEach { toggle(it, it, true) } }
+        group("Alerts") {
+            toggle("warn", "Warn before a game ends", true)
+            toggle("quiet", "Quiet from 10pm to 8am", false)
+            toggle("digest", "One summary a day", false)
+            toggle("gamesOnly", "Full games only", false)
         }
-        val hidden = prefs().ids("owned").sorted()
-        if (hidden.isNotEmpty()) add(label("Hidden games", 20f, GOLD, true))
-        hidden.forEach { game -> add(button("Unhide $game", CARD) { put("owned", prefs().ids("owned") - game) }, 6) }
-        add(art(R.drawable.art_about))
+        group("Hidden games") {
+            prefs().ids("owned").sorted().forEach { g -> add(button("Unhide $g", BG) { put("owned", prefs().ids("owned") - g) }, 6) }
+        }
+        group("Developer settings") { developer() }
+        add(label("Version 8.0", 13f, MUTED))
         credit()
     }
 

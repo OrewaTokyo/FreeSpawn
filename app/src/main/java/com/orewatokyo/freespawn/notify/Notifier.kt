@@ -17,41 +17,40 @@ import com.orewatokyo.freespawn.data.*
 private val lock = Any()
 
 fun check(ctx: Context): List<Offer> = synchronized(lock) {
-    val offers = fetch(ctx.prefs())
-    if (offers.isNotEmpty()) {
-        val p = ctx.prefs()
-        val seen = p.ids("seen")
-        val claimed = p.ids("claimed")
-        val reminded = p.ids("reminded").toMutableSet()
-        var sent = 0
-        val later = mutableSetOf<String>()
-        for (o in offers) {
-            if (!o.wanted(p) || o.id in claimed) continue
-            val soon = o.end != null && o.end - System.currentTimeMillis() in 1L..86_400_000L
-            val fresh = seen.isNotEmpty() && o.id !in seen
-            if (!fresh && !(soon && o.id !in reminded)) continue
-            if (sent >= 8) { if (fresh) later.add(o.id) } else if (notify(ctx, o, soon)) {
-                sent++
-                if (soon) reminded.add(o.id)
-            }
+    val p = ctx.prefs()
+    val offers = fetch(p)
+    updateWidgets(ctx)
+    val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+    if (offers.isEmpty() || (p.getBoolean("quiet", false) && (hour >= 22 || hour < 8))) return@synchronized offers
+    val seen = p.ids("seen")
+    val reminded = p.ids("reminded").toMutableSet()
+    val later = mutableSetOf<String>()
+    val list = offers.filter { it.wanted(p) && (!p.getBoolean("gamesOnly", false) || it.type == "Game") }
+    val now = System.currentTimeMillis()
+    val fresh = if (seen.isEmpty()) emptyList() else list.filter { it.id !in seen }
+    if (p.getBoolean("digest", false)) {
+        if (fresh.isNotEmpty()) {
+            if (now - p.getLong("digestAt", 0L) >= 72_000_000L && post(ctx, 1, "${fresh.size} new free games", fresh.joinToString { it.title }, null))
+                p.edit().putLong("digestAt", now).apply()
+            else later.addAll(fresh.map { it.id })
         }
-        p.edit().putStringSet("seen", seen + offers.map { it.id }.filter { it !in later }).putStringSet("reminded", reminded).apply()
+    } else fresh.forEachIndexed { i, o ->
+        if (i >= 8) later.add(o.id) else post(ctx, o.id.hashCode(), "Free: " + o.title, o.stores.joinToString(), o.url)
     }
+    if (p.getBoolean("warn", true)) list.filter { it.end != null && it.end - now in 1L..86_400_000L && it.id !in reminded }.take(4).forEach {
+        if (post(ctx, it.id.hashCode(), "Ends soon: " + it.title, it.stores.joinToString(), it.url)) reminded.add(it.id)
+    }
+    p.edit().putStringSet("seen", seen + offers.map { it.id }.filter { it !in later }).putStringSet("reminded", reminded).apply()
     offers
 }
 
-private fun notify(ctx: Context, o: Offer, soon: Boolean): Boolean {
+private fun post(ctx: Context, id: Int, title: String, text: String, url: String?): Boolean {
     if (Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) return false
     val m = ctx.getSystemService(NotificationManager::class.java)
     m.createNotificationChannel(NotificationChannel("offers", "Giveaways", NotificationManager.IMPORTANCE_DEFAULT))
-    val open = PendingIntent.getActivity(ctx, o.id.hashCode(), Intent(Intent.ACTION_VIEW, Uri.parse(o.url)), PendingIntent.FLAG_IMMUTABLE)
-    m.notify(o.id.hashCode(), Notification.Builder(ctx, "offers")
-        .setSmallIcon(R.drawable.ic_stat)
-        .setContentTitle((if (soon) "Ends soon: " else "Free: ") + o.title)
-        .setContentText(o.stores.joinToString())
-        .setContentIntent(open)
-        .setAutoCancel(true)
-        .build())
+    val intent = if (url == null) Intent().setClassName(ctx, "com.orewatokyo.freespawn.ui.MainActivity") else Intent(Intent.ACTION_VIEW, Uri.parse(url))
+    m.notify(id, Notification.Builder(ctx, "offers").setSmallIcon(R.drawable.ic_stat).setContentTitle(title).setContentText(text)
+        .setContentIntent(PendingIntent.getActivity(ctx, id, intent, PendingIntent.FLAG_IMMUTABLE)).setAutoCancel(true).build())
     return true
 }
 

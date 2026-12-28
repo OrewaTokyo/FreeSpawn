@@ -12,10 +12,11 @@ val STORES = listOf("Steam", "Epic Games", "GOG", "IndieGala", "Itch.io", "DRM-F
 val TYPES = listOf("Games", "DLC and loot", "Early access and beta")
 
 fun name(t: String) = t.replace(Regex("(?i)\\([^)]*\\)|\\bgiveaway\\b"), "").trim().ifEmpty { t }
-fun key(t: String) = name(t).lowercase().filter { it.isLetterOrDigit() }
+private val EDITION = Regex("(?i)\\b(goty|game of the year( edition)?|(deluxe|definitive|complete|gold|ultimate|standard|enhanced|anniversary) edition)\\b")
+fun key(t: String) = name(t).replace(EDITION, "").lowercase().filter { it.isLetterOrDigit() }
 
 data class Offer(val id: String, val title: String, val type: String, val stores: List<String>, val end: Long?, val url: String,
-                 val worth: String, val image: String, val how: String = "", val verified: Boolean = false, val keys: Boolean = false) {
+                 val worth: String, val image: String, val how: String = "", val verified: Boolean = false, val keys: Boolean = false, val about: String = "") {
     fun wanted(p: SharedPreferences): Boolean {
         val kind = when (type) { "Game" -> 0; "Early Access" -> 2; else -> 1 }
         if (!p.on(TYPES[kind]) || stores.none { p.on(it) }) return false
@@ -29,7 +30,7 @@ fun Context.prefs(): SharedPreferences = getSharedPreferences("app", Context.MOD
 fun SharedPreferences.on(k: String) = getBoolean(k, true)
 fun SharedPreferences.ids(k: String): Set<String> = getStringSet(k, emptySet())!!.toSet()
 
-private fun get(url: String): String {
+fun get(url: String): String {
     val c = URL(url).openConnection() as HttpURLConnection
     c.connectTimeout = 15000
     c.readTimeout = 15000
@@ -50,7 +51,7 @@ private fun parse(text: String): List<Offer> {
             else STORES.filter { o.optString("platforms").contains(it, true) }
         Offer(o.optString("id"), name(o.optString("title")), o.optString("type"), stores.ifEmpty { listOf("Other") },
             time(o.optString("end_date")), o.optString("open_giveaway_url"), o.optString("worth"), o.optString("thumbnail"),
-            o.optString("instructions"), keys = Regex("(?i)\\bkeys?\\b").containsMatchIn(extra))
+            o.optString("instructions"), keys = Regex("(?i)\\bkeys?\\b").containsMatchIn(extra), about = o.optString("description"))
     }
 }
 
@@ -72,7 +73,7 @@ private fun parseEpic(text: String): List<Offer> {
         Offer("epic-" + o.optString("id"), o.optString("title"), if (o.optString("offerType") == "ADD_ON") "DLC" else "Game",
             listOf("Epic Games"), time(promo.optString("endDate")),
             "https://store.epicgames.com/" + (slug?.let { "p/$it" } ?: "free-games"),
-            price.optJSONObject("fmtPrice")?.optString("originalPrice").orEmpty(), picture?.optString("url").orEmpty(), verified = true)
+            price.optJSONObject("fmtPrice")?.optString("originalPrice").orEmpty(), picture?.optString("url").orEmpty(), verified = true, about = o.optString("description"))
     }
 }
 
