@@ -51,7 +51,9 @@ class MainActivity : Activity() {
                 val on = !prefs().getBoolean("dev", false)
                 prefs().edit().putBoolean("dev", on).apply()
                 toast(if (on) "Developer settings are now in Settings" else "Developer settings hidden")
+                if (on) tab = 2
                 show()
+                scroll.scrollTo(0, 0)
             }
         })
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -167,8 +169,9 @@ class MainActivity : Activity() {
     }
 
     private fun settings() {
-        add(art(R.drawable.art_banner), 4)
         if (prefs().getBoolean("dev", false)) developer()
+        add(label("Version 6.0", 13f, MUTED), 4)
+        add(art(R.drawable.art_banner), 4)
         if (!getSystemService(NotificationManager::class.java).areNotificationsEnabled()) {
             add(label("Notifications are off, so you won't get alerts.", 15f, URGENT))
             add(button("Turn on notifications", CRIMSON) {
