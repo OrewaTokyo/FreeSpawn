@@ -42,7 +42,18 @@ class MainActivity : Activity() {
         content = column()
         scroll = ScrollView(this).apply { addView(content) }
         nav = LinearLayout(this)
-        root.addView(label("FreeSpawn", 30f, GOLD, true).apply { letterSpacing = 0.08f })
+        var taps = 0
+        root.addView(label("FreeSpawn", 30f, GOLD, true).apply {
+            letterSpacing = 0.08f
+            setOnClickListener {
+                if (++taps < 7) return@setOnClickListener
+                taps = 0
+                val on = !prefs().getBoolean("dev", false)
+                prefs().edit().putBoolean("dev", on).apply()
+                toast(if (on) "Developer settings are now in Settings" else "Developer settings hidden")
+                show()
+            }
+        })
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(nav)
         setContentView(root)
@@ -157,6 +168,7 @@ class MainActivity : Activity() {
 
     private fun settings() {
         add(art(R.drawable.art_banner), 4)
+        if (prefs().getBoolean("dev", false)) developer()
         if (!getSystemService(NotificationManager::class.java).areNotificationsEnabled()) {
             add(label("Notifications are off, so you won't get alerts.", 15f, URGENT))
             add(button("Turn on notifications", CRIMSON) {
@@ -180,6 +192,41 @@ class MainActivity : Activity() {
         add(art(R.drawable.art_about))
         credit()
     }
+
+    private fun developer() {
+        add(label("Developer: owned games", 20f, GOLD, true))
+        add(label("${prefs().ids("imported").size} games imported", 14f, MUTED))
+        add(button("Import CSV", CRIMSON) {
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 1)
+        }, 4)
+        add(button("Export CSV", CARD) {
+            startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("text/csv").putExtra(Intent.EXTRA_TITLE, "owned-games.csv"), 2)
+        }, 4)
+        add(button("Clear imported list", BG) {
+            AlertDialog.Builder(this).setTitle("Clear imported games?")
+                .setPositiveButton("Clear") { _, _ -> prefs().edit().remove("imported").remove("importedKeys").apply(); show() }
+                .setNegativeButton("Cancel", null).show()
+        }, 4)
+    }
+
+    override fun onActivityResult(request: Int, result: Int, data: Intent?) {
+        super.onActivityResult(request, result, data)
+        val uri = data?.data ?: return
+        if (result != RESULT_OK) return
+        runCatching {
+            if (request == 1) {
+                val text = contentResolver.openInputStream(uri)!!.bufferedReader().use { it.readText() }
+                toast("${importCsv(prefs(), text)} new games imported")
+            } else {
+                contentResolver.openOutputStream(uri, "wt")!!.bufferedWriter().use { it.write(exportCsv(prefs())) }
+                toast("Exported")
+            }
+        }.onFailure { toast("Couldn't use that file") }
+        show()
+    }
+
+    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
 
     private fun credit() = add(button("Data from GamerPower.com", BG) { open("https://www.gamerpower.com") })
 

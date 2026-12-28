@@ -21,7 +21,7 @@ data class Offer(val id: String, val title: String, val type: String, val stores
         if (!p.on(TYPES[kind]) || stores.none { p.on(it) }) return false
         val claimed = p.ids("claimed")
         val mine = p.ids("owned") + claimed.mapNotNull { p.getString("title_$it", null) }
-        return id !in claimed && mine.none { key(it) == key(title) }
+        return id !in claimed && p.getStringSet("importedKeys", emptySet())?.contains(key(title)) != true && mine.none { key(it) == key(title) }
     }
 }
 
