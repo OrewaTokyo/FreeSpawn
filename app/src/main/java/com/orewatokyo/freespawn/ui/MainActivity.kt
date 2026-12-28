@@ -1,6 +1,7 @@
 package com.orewatokyo.freespawn.ui
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.NotificationManager
 import android.content.Intent
 import android.content.res.ColorStateList
@@ -46,7 +47,7 @@ class MainActivity : Activity() {
         root.addView(nav)
         setContentView(root)
 
-        offers = runCatching { parse(prefs().getString("raw", "")!!) }.getOrDefault(emptyList())
+        offers = cached(prefs())
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 1)
         val manager = WorkManager.getInstance(this)
         manager.cancelUniqueWork("check")
@@ -57,7 +58,17 @@ class MainActivity : Activity() {
         refresh()
     }
 
-    override fun onResume() { super.onResume(); show() }
+    override fun onResume() {
+        super.onResume()
+        show()
+        val id = prefs().getString("pending", null) ?: return
+        prefs().edit().remove("pending").apply()
+        AlertDialog.Builder(this).setTitle("Did you get it?").setMessage(prefs().getString("title_$id", ""))
+            .setPositiveButton("Yes") { _, _ -> put("claimed", prefs().ids("claimed") + id) }
+            .setNegativeButton("Not yet", null).show()
+    }
+
+    private fun put(k: String, v: Set<String>) { prefs().edit().putStringSet(k, v).apply(); show() }
     override fun onSaveInstanceState(out: Bundle) { super.onSaveInstanceState(out); out.putInt("tab", tab) }
 
     private fun refresh() {
@@ -91,8 +102,7 @@ class MainActivity : Activity() {
 
     private fun free() {
         add(art(R.drawable.art_hero), 4)
-        val done = prefs().ids("claimed")
-        val items = offers.filter { it.id !in done && it.wanted(prefs()) }.sortedBy { it.end ?: Long.MAX_VALUE }
+        val items = offers.filter { it.wanted(prefs()) }.sortedBy { it.end ?: Long.MAX_VALUE }
         add(label("${items.size} free right now. $message", 14f, MUTED))
         add(button(if (loading) "Checking…" else "Refresh", CARD) { refresh() }, 4)
         items.forEach { card(it, false) }
@@ -124,8 +134,13 @@ class MainActivity : Activity() {
             val hours = maxOf(0L, (it - System.currentTimeMillis()) / 3_600_000)
             box.addView(label(if (hours < 48) "Ends in $hours hours" else "Ends in ${hours / 24} days", 14f, if (hours < 24) URGENT else MUTED))
         }
+        box.addView(label(if (o.verified) "✓ Confirmed free by Epic" else "Listed by GamerPower", 13f, if (o.verified) GOLD else MUTED))
+        if (o.keys) box.addView(label("Keys are limited and can run out", 13f, URGENT))
         val row = LinearLayout(this)
-        row.addView(button("Claim", CRIMSON) { open(o.url) }, LinearLayout.LayoutParams(0, -2, 1f))
+        row.addView(button("Claim", CRIMSON) {
+            prefs().edit().putString("pending", o.id).putString("title_${o.id}", o.title).apply()
+            open(o.url)
+        }, LinearLayout.LayoutParams(0, -2, 1f))
         row.addView(button(if (done) "Undo" else "Got it ✓", CARD) {
             val now = prefs().ids("claimed")
             prefs().edit().putStringSet("claimed", if (done) now - o.id else now + o.id)
@@ -133,6 +148,10 @@ class MainActivity : Activity() {
             show()
         }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(8) })
         box.addView(row)
+        if (!done) box.addView(button("I own this (hide it)", BG) { put("owned", prefs().ids("owned") + o.title) })
+        if (o.how.isNotBlank()) box.addView(button("How to claim", BG) {
+            AlertDialog.Builder(this).setTitle(o.title).setMessage(o.how).setPositiveButton("OK", null).show()
+        })
         add(box)
     }
 
@@ -155,6 +174,9 @@ class MainActivity : Activity() {
                 setOnCheckedChangeListener { _, v -> prefs().edit().putBoolean(name, v).apply() }
             }, 0)
         }
+        val hidden = prefs().ids("owned").sorted()
+        if (hidden.isNotEmpty()) add(label("Hidden games", 20f, GOLD, true))
+        hidden.forEach { game -> add(button("Unhide $game", CARD) { put("owned", prefs().ids("owned") - game) }, 6) }
         add(art(R.drawable.art_about))
         credit()
     }
